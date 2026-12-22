@@ -53,20 +53,34 @@ fn recent() -> Recent {
     }
 }
 
-/// What is wrong with a description, for a stranger reading the document.
-fn unfit(text: &str) -> Option<&'static str> {
+/// What is wrong with a description, for a stranger reading the document
+/// whose property names are `properties`: code — a Rust path, a link, an
+/// implementation word, or a backticked identifier that is no property of
+/// the document and no header (`ce-…`). A backticked value (a type as
+/// `order.shipped.v1`, a day) is no identifier, and reads as one.
+fn unfit(text: &str, properties: &BTreeSet<String>) -> Option<String> {
     if text.trim().is_empty() {
-        Some("is empty")
-    } else if text.contains("::") || text.contains("](") {
-        Some("names the code")
-    } else if ["serde", "utoipa", "rustdoc", "crate"]
+        return Some("is empty".to_owned());
+    }
+    if text.contains("::") || text.contains("](") {
+        return Some("names the code".to_owned());
+    }
+    if ["serde", "utoipa", "rustdoc", "crate"]
         .iter()
         .any(|w| text.split(|c: char| !c.is_alphanumeric()).any(|x| x == *w))
     {
-        Some("names the implementation")
-    } else {
-        None
+        return Some("names the implementation".to_owned());
     }
+    text.split('`')
+        .skip(1)
+        .step_by(2)
+        .find(|quoted| {
+            quoted
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_')
+                && !properties.contains(*quoted)
+        })
+        .map(|quoted| format!("names `{quoted}`, which is no property of the document"))
 }
 
 /// The schema `schema` is, its `$ref` followed.
@@ -219,12 +233,16 @@ fn every_answer_is_its_schema_and_each_schema_is_described_for_a_stranger() {
         ])
     );
 
+    let properties: BTreeSet<String> = status
+        .values()
+        .chain(recent_schemas.values())
+        .flat_map(|schema| schema["properties"].as_object().unwrap().keys().cloned())
+        .collect();
+    let unfit =
+        |text: Option<&str>| text.map_or(Some("has none".to_owned()), |t| unfit(t, &properties));
     let mut out = Vec::new();
     for (name, schema) in status.iter().chain(&recent_schemas) {
-        if let Some(problem) = schema["description"]
-            .as_str()
-            .map_or(Some("has none"), unfit)
-        {
+        if let Some(problem) = unfit(schema["description"].as_str()) {
             out.push(format!("{name}'s description {problem}"));
         }
         for (field, property) in schema["properties"].as_object().unwrap() {
@@ -236,7 +254,7 @@ fn every_answer_is_its_schema_and_each_schema_is_described_for_a_stranger() {
                     .find(|a| a.get("$ref").is_some())
                     .and_then(|a| resolved(&status, a)["description"].as_str())
             });
-            if let Some(problem) = described.map_or(Some("has none"), unfit) {
+            if let Some(problem) = unfit(described) {
                 out.push(format!("{name}.{field}'s description {problem}"));
             }
         }
@@ -290,4 +308,28 @@ fn the_formats_are_said() {
             .find_map(|a| a["format"].as_str()),
         Some("date-time")
     );
+}
+
+/// The check above sees code a stranger cannot read, and lets through the
+/// document's own names, headers and values.
+#[test]
+fn a_description_that_names_code_is_unfit() {
+    let properties = BTreeSet::from(["broker_error".to_owned()]);
+    for code in [
+        "What `Events::status` answers.",
+        "As [`Status`](crate::Status) says.",
+        "The contract: `CONTRACT`.",
+        "`None` when it could not be read.",
+        "What `unpark` takes.",
+        "As serde writes it.",
+    ] {
+        assert!(unfit(code, &properties).is_some(), "{code}");
+    }
+    for fit in [
+        "Why, when `broker_error` says so.",
+        "Its `ce-type`, as `order.shipped.v1`.",
+        "The day, as `2027-01-15`.",
+    ] {
+        assert_eq!(unfit(fit, &properties), None, "{fit}");
+    }
 }

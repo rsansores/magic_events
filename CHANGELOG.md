@@ -23,8 +23,9 @@ nothing a host wrote for 0.2.0 changes.
   event in the outbox, in order, each body as JSON), `take` (the same,
   deleted as read), `pending`, `drained` (waits until nothing waits),
   `failures` (a stream's failed passes in a row) and `declare` (a stream as
-  the leading relay declares it, with no relay running) — so that a host's
-  tests read none of the crate's tables.
+  the leading relay declares it, with no relay running, refusing the
+  settings the relay refuses) — so that a host's tests read none of the
+  crate's tables.
 - **`consume::consume_with` and `consume::prepare`**, with
   `consume::ConsumerSettings`: the durable consumer made — when it is not
   there — from what is published next (`deliver`), and deleted once nothing
@@ -37,14 +38,23 @@ nothing a host wrote for 0.2.0 changes.
   `params.n`) and `since` / `until` for relative times, which `Speech` now
   carries too, in place of the dashboard's `Intl.RelativeTimeFormat`; and
   `bannerOf` takes a `describe` (`DescribeReason`), for a host that words a
-  reason its own way and leaves the rest to `describeReason`.
+  reason its own way and leaves the rest to `describeReason`, with
+  `describeSince` / `describeUntil` to say a time as the dashboard does.
+  `<EventsDashboard>` takes `t`, `since` and `until` as props.
+- **The dashboard over a redacted answer** says that the broker failed, or
+  that a message was refused, without a hollow "because": new messages
+  `reason.broker_failing.unworded`, `reason.broker_unreachable.unworded`
+  and `parked.attempts.unworded`, and `describeParked` for a parked row.
+- **A test** of the relay's backoff no longer fails on a loaded machine: it
+  holds each wait to its lower bound exactly and to a loose upper one.
 
 API, added: `consume::{consume_with, prepare, ConsumerSettings}`,
 `status::Status::redacted`, `testkit::{emitted, take, pending, drained,
 failures, declare, Emitted}`, and `utoipa::ToSchema` for every type of
 `status` but `Filter`; the dashboard's `Speech.since`, `Speech.until`,
-`EventsViewOptions.t`, `.since`, `.until`, `DescribeReason`, and
-`bannerOf`'s third argument.
+`EventsViewOptions.t`, `.since`, `.until`, `DescribeReason`,
+`describeUntil`, `describeParked`, `<EventsDashboard>`'s `t`, `since` and
+`until`, and `bannerOf`'s third argument.
 
 ## 0.2.0 — 2026-11-22
 

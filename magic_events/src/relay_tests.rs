@@ -183,7 +183,7 @@ async fn the_relay_backs_off_while_the_broker_is_away(pool: PgPool) {
     let mut broker = Broker::new().await;
     broker.settings = broker
         .settings
-        .backoff(Duration::from_millis(50), Duration::from_millis(400));
+        .backoff(Duration::from_millis(50), Duration::from_millis(800));
     let faulty = Faulty::new(broker.jetstream.clone());
     Events::install(&pool).await.unwrap();
     crate::stream::ensure(&broker.jetstream, &broker.settings.main)
@@ -201,8 +201,8 @@ async fn the_relay_backs_off_while_the_broker_is_away(pool: PgPool) {
         .unwrap(),
         broker.jetstream.clone(),
     );
-    until("six tries", || async {
-        faulty.sent.lock().unwrap().len() >= 6
+    until("eight tries", || async {
+        faulty.sent.lock().unwrap().len() >= 8
     })
     .await;
     faulty.set(Mode::Up);
@@ -213,14 +213,19 @@ async fn the_relay_backs_off_while_the_broker_is_away(pool: PgPool) {
         .windows(2)
         .map(|w| (w[1] - w[0]).as_millis())
         .collect();
-    // 50, 100, 200, then 400 ms at most, each plus a pass: waits that grow,
-    // and stop growing at the longest.
-    assert!(gaps[0] >= 50 && gaps[0] < 200, "{gaps:?}");
-    assert!(gaps[2] >= 200, "{gaps:?}");
+    // 50, 100, 200, 400, then 800 ms, the longest, each plus a pass. A
+    // wait is never shorter than its backoff, however loaded the machine,
+    // so the lower bounds are exact, and they say the waits grow. The upper
+    // bounds are half-way to what a wrong relay would wait — the longest
+    // from the first, or 1600 ms and more past the cap — the margin a
+    // loaded machine needs and neither mistake can pass.
+    let backoff = [50, 100, 200, 400, 800, 800, 800];
     assert!(
-        gaps[3..5].iter().all(|g| (400..800).contains(g)),
-        "{gaps:?}"
+        gaps.iter().zip(backoff).all(|(gap, wait)| *gap >= wait),
+        "a wait shorter than its backoff: {gaps:?}"
     );
+    assert!(gaps[0] < 400, "the first wait is the shortest: {gaps:?}");
+    assert!(gaps[5..].iter().all(|g| *g < 1600), "{gaps:?}");
     broker.done().await;
 }
 

@@ -358,11 +358,11 @@ async fn recent_reads_the_last_messages_and_leaves_nothing(pool: PgPool) {
 }
 
 /// The JSON a dashboard reads is what `dashboard/src/core/contract/fixtures/`
-/// holds: the known state under every subject and under one store, and the
-/// last messages, ids, times and names made stable. Each fixture is checked
-/// against the generated types by the dashboard's type-check and read by its
-/// tests: a change on either side shows on the other. `UPDATE_CONTRACT=1`
-/// writes them.
+/// holds: the known state under every subject, under one store and
+/// redacted, and the last messages, ids, times and names made stable. Each
+/// fixture is checked against the generated types by the dashboard's
+/// type-check and read by its tests: a change on either side shows on the
+/// other. `UPDATE_CONTRACT=1` writes them.
 #[sqlx::test(migrations = false)]
 async fn the_json_a_dashboard_reads_is_the_contract(pool: PgPool) {
     let (broker, events) = known(&pool).await;
@@ -383,6 +383,11 @@ async fn the_json_a_dashboard_reads_is_the_contract(pool: PgPool) {
     for (file, ty, value) in [
         ("status", "Status", serde_json::to_value(&all).unwrap()),
         ("narrowed", "Status", serde_json::to_value(&north).unwrap()),
+        (
+            "redacted",
+            "Status",
+            serde_json::to_value(all.clone().redacted()).unwrap(),
+        ),
         ("recent", "Recent", serde_json::to_value(&recent).unwrap()),
     ] {
         let json = serde_json::to_string_pretty(&stable.of(value)).unwrap();

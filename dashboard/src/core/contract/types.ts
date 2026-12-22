@@ -9,7 +9,8 @@ export const CONTRACT = 2
  */
 export type Status = { 
 /**
- * The contract this answer serializes as: `CONTRACT`.
+ * The version of this answer's format: a reader that knows another
+ * refuses it.
  */
 contract: number, 
 /**
@@ -39,7 +40,7 @@ relay: Relay,
  */
 outboxes: Array<StreamOutbox> | null, 
 /**
- * What the JetStream stream holds under the filter; `None` when the
+ * What the JetStream stream holds under the filter; null when the
  * broker could not be reached (`broker_error` says why).
  */
 jetstream: JetStream | null, 
@@ -85,9 +86,8 @@ first_parked: Array<Parked>, };
  */
 export type Parked = { 
 /**
- * Its id in the outbox: what sending it again (`unpark`) takes. A
- * sequence from 1, far below 2^53, so a JavaScript number holds it
- * exactly.
+ * Its id in the outbox, which sending it again takes. A sequence from
+ * 1, far below 2^53, so a JavaScript number holds it exactly.
  */
 id: number, 
 /**
@@ -294,7 +294,8 @@ count: number, };
  */
 export type Recent = { 
 /**
- * The contract this answer serializes as: `CONTRACT`.
+ * The version of this answer's format: a reader that knows another
+ * refuses it.
  */
 contract: number, 
 /**

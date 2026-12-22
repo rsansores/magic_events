@@ -210,7 +210,8 @@ fn pattern(filter: &str) -> String {
 )]
 #[non_exhaustive]
 pub struct Status {
-    /// The contract this answer serializes as: `CONTRACT`.
+    /// The version of this answer's format: a reader that knows another
+    /// refuses it.
     pub contract: u32,
     /// The key of the stream it is of: empty for the main one.
     pub key: String,
@@ -230,7 +231,7 @@ pub struct Status {
     /// every subject.
     #[cfg_attr(feature = "utoipa", schema(required))]
     pub outboxes: Option<Vec<StreamOutbox>>,
-    /// What the JetStream stream holds under the filter; `None` when the
+    /// What the JetStream stream holds under the filter; null when the
     /// broker could not be reached (`broker_error` says why).
     #[cfg_attr(feature = "utoipa", schema(required))]
     pub jetstream: Option<JetStream>,
@@ -341,9 +342,8 @@ pub struct Outbox {
 #[cfg_attr(feature = "utoipa", schema(as = EventsParked))]
 #[non_exhaustive]
 pub struct Parked {
-    /// Its id in the outbox: what sending it again (`unpark`) takes. A
-    /// sequence from 1, far below 2^53, so a JavaScript number holds it
-    /// exactly.
+    /// Its id in the outbox, which sending it again takes. A sequence from
+    /// 1, far below 2^53, so a JavaScript number holds it exactly.
     pub id: i64,
     /// The event's id, its `ce-id`.
     pub event_id: Uuid,
@@ -498,7 +498,8 @@ pub struct Published {
 )]
 #[non_exhaustive]
 pub struct Recent {
-    /// The contract this answer serializes as: `CONTRACT`.
+    /// The version of this answer's format: a reader that knows another
+    /// refuses it.
     pub contract: u32,
     /// The key of the stream it is of: empty for the main one.
     pub key: String,

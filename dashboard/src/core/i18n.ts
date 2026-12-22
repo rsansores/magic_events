@@ -27,8 +27,13 @@ const en: MessageTable = {
     one: 'The broker failed the last pass: {error}',
     other: 'The broker failed the last {n} passes: {error}',
   },
+  'reason.broker_failing.unworded': {
+    one: 'The broker failed the last pass.',
+    other: 'The broker failed the last {n} passes.',
+  },
   'reason.broker_retry': 'Next attempt: {until}',
   'reason.broker_unreachable': 'The stream could not be read: {error}',
+  'reason.broker_unreachable.unworded': 'The stream could not be read.',
   'reason.parked': {
     one: '{n} event was refused by the broker, and is set aside until it is sent again.',
     other: '{n} events were refused by the broker, and are set aside until they are sent again.',
@@ -64,6 +69,10 @@ const en: MessageTable = {
   'parked.attempts': {
     one: 'Refused {n} time: {error}',
     other: 'Refused {n} times: {error}',
+  },
+  'parked.attempts.unworded': {
+    one: 'Refused {n} time.',
+    other: 'Refused {n} times.',
   },
   'parked.more': {
     one: 'And {n} more.',

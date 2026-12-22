@@ -209,7 +209,9 @@ pub async fn failures(conn: impl PgExecutor<'_>, key: &str) -> Result<u32, Error
 ///
 /// [`Error::Misuse`] for a key that is no stream key (lowercase ASCII
 /// letters, digits and `_`, starting with a letter, 32 bytes at most; empty
-/// for the main stream); [`Error::Database`] when the database fails.
+/// for the main stream), and for settings `Events::start` would refuse — a
+/// name or a prefix no stream may have, a `max_body` or `replicas` of zero;
+/// [`Error::Database`] when the database fails.
 pub async fn declare(
     conn: impl PgExecutor<'_>,
     key: &str,
@@ -221,19 +223,10 @@ pub async fn declare(
              letter, 32 bytes at most"
         )));
     }
-    sqlx::query(
-        "INSERT INTO magic_events.relay (stream, name, subject_prefix, max_body, declared) \
-         VALUES ($1, $2, $3, $4, true) \
-         ON CONFLICT (stream) DO UPDATE SET name = excluded.name, \
-                subject_prefix = excluded.subject_prefix, \
-                max_body = excluded.max_body, declared = true",
-    )
-    .bind(key)
-    .bind(&stream.name)
-    .bind(&stream.subject_prefix)
-    .bind(i32::try_from(stream.max_body).unwrap_or(i32::MAX))
-    .execute(conn)
-    .await?;
+    // What `Events::start` refuses of a stream, but the takeover's bound: no
+    // relay takes over here.
+    stream.check(&format!("the stream `{key}`: "), Duration::ZERO)?;
+    crate::relay::record(conn, key, stream).await?;
     Ok(())
 }
 

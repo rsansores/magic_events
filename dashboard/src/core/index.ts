@@ -12,7 +12,15 @@ export {
   recentOf,
 } from './derive.js'
 export type { Mood, Reason, Health, HealthOptions, ConsumerRow, StreamRow, RecentRow } from './derive.js'
-export { mismatchOf, bannerOf, describeReason, describeLastPublished, describeSince } from './describe.js'
+export {
+  mismatchOf,
+  bannerOf,
+  describeReason,
+  describeLastPublished,
+  describeSince,
+  describeUntil,
+  describeParked,
+} from './describe.js'
 export type { Speech, Banner, DescribeReason } from './describe.js'
 export { parseTimestamp, serverNow, timeOf } from './time.js'
 export { since, until, count, normalizeLocale } from './format.js'

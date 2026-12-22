@@ -65,6 +65,8 @@
 //! - [`time`] 0.3: every time the status answers, and a delivery's `ce-time`,
 //!   is a [`time::OffsetDateTime`].
 //! - [`serde`] 1: an event is `Serialize`.
+//! - [`serde_json`] 1, with `testkit`: an emitted event's body is a
+//!   [`serde_json::Value`].
 //! - [`utoipa`](https://docs.rs/utoipa/5) 5, with `utoipa`: the schemas of
 //!   the status answers.
 

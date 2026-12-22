@@ -94,6 +94,27 @@ async fn a_stream_declared_with_no_relay_takes_its_events(pool: PgPool) {
             other => panic!("{key:?}: {other:?}"),
         }
     }
+    for (bad, why) in [
+        (StreamSettings::new("BAD.NAME"), "is no stream name"),
+        (
+            StreamSettings::new("SHOP_LIVE").subject_prefix("a.*"),
+            "is no subject prefix",
+        ),
+        (
+            StreamSettings::new("SHOP_LIVE").max_body(0),
+            "`max_body` is zero",
+        ),
+    ] {
+        match declare(&mut *conn, "live", &bad).await {
+            Err(Error::Misuse(e)) => assert!(e.contains(why) && e.contains("`live`"), "{e}"),
+            other => panic!("{why}: {other:?}"),
+        }
+    }
+    assert_eq!(
+        emitted(&mut *conn).await.unwrap().len(),
+        1,
+        "nothing refused was written"
+    );
     declare(&mut *conn, "", &StreamSettings::new("SHOP_EVENTS"))
         .await
         .unwrap();

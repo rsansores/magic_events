@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import status from './contract/fixtures/status.js'
+import redacted from './contract/fixtures/redacted.js'
 import {
   bannerOf,
   describeLastPublished,
   describeReason,
+  describeParked,
   describeSince,
+  describeUntil,
   mismatchOf,
   type DescribeReason,
   type Speech,
@@ -65,6 +68,31 @@ describe('the sentences', () => {
     expect(describeSince(null, speech, 'Never')).toBe('Never')
   })
 
+  it('say that the broker failed, and not why, over an answer redacted for its viewer', () => {
+    expect(
+      describeReason({ kind: 'broker_failing', failures: 3, error: '', retryAt: now + 30_000 }, speech),
+    ).toEqual(['The broker failed the last 3 passes.', 'Next attempt: in 30 sec.'])
+    expect(describeReason({ kind: 'broker_failing', failures: 1, error: '', retryAt: null }, speech)).toEqual(
+      ['The broker failed the last pass.'],
+    )
+    expect(describeReason({ kind: 'broker_unreachable', error: '' }, speech)).toEqual([
+      'The stream could not be read.',
+    ])
+    const parked = redacted.outbox.first_parked[0]!
+    expect(parked.last_error).toBeNull()
+    expect(describeParked(parked, speech)).toBe('Refused 3 times.')
+    expect(describeParked(status.outbox.first_parked[0]!, speech)).toMatch(/^Refused 3 times: ./)
+    const later = { ...speech, now: now + 2 * MINUTE }
+    const lines = bannerOf(healthOf(redacted, { now: later.now }), later).lines
+    expect(lines.length).toBeGreaterThan(0)
+    for (const line of lines) expect(line).not.toMatch(/:\s*$/)
+  })
+
+  it('say how long until a time, the host’s way or the locale’s', () => {
+    expect(describeUntil(now + 30_000, speech)).toBe('in 30 sec.')
+    expect(describeUntil(now + 30_000, { ...speech, until: () => 'pronto' })).toBe('pronto')
+  })
+
   it('refuse an answer of another contract, saying both versions', () => {
     expect(mismatchOf(status, speech.t)).toBeNull()
     expect(mismatchOf({ contract: 9 }, speech.t)).toMatch(/version 2, and the server answered version 9/)
@@ -82,11 +110,13 @@ describe('the sentences, in a host’s own words', () => {
     'mood.down': 'Los eventos no se están publicando',
     'reason.not_running':
       'Ningún servidor está publicando los eventos; esperan en la bandeja y salen en cuanto uno vuelva.',
-    'reason.broker_failing':
+    // Its answers are redacted: the broker's failures come without their
+    // words, and are said in sentences of their own.
+    'reason.broker_failing.unworded':
       'El broker de mensajería falló {n} vez seguida. | El broker de mensajería falló {n} veces seguidas.',
     'reason.broker_failing_retry':
       'El broker de mensajería falló {n} vez seguida; se reintenta {until}. | El broker de mensajería falló {n} veces seguidas; se reintenta {until}.',
-    'reason.broker_unreachable': 'No se pudo consultar el broker de mensajería.',
+    'reason.broker_unreachable.unworded': 'No se pudo consultar el broker de mensajería.',
     'reason.parked':
       'El broker de mensajería rechazó {n} evento; espera en la bandeja a que se reenvíe. | El broker de mensajería rechazó {n} eventos; esperan en la bandeja a que se reenvíen.',
     'reason.backlog':
@@ -124,7 +154,7 @@ describe('the sentences, in a host’s own words', () => {
       ? [
           speech.t('reason.broker_failing_retry', {
             n: r.failures,
-            until: speech.until!(r.retryAt, speech.now),
+            until: describeUntil(r.retryAt, speech),
           }),
         ]
       : describeReason(r, speech)

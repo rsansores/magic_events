@@ -41,14 +41,14 @@ const fetchRecent = () => get<Recent>('/admin/events/recent')
 </template>
 ```
 
-| Prop                     | What it is                                                                                     |
-| ------------------------ | ---------------------------------------------------------------------------------------------- |
-| `fetchStatus`            | fetches `Events::status`'s answer from your handler                                            |
-| `fetchRecent`            | fetches `Events::recent`'s answer; without it, no recent events are shown                      |
-| `every`                  | how often the status is fetched again, in ms (10 s); 0 fetches it once                         |
-| `lagAfter`, `stuckAfter` | how long an event may wait in the outbox before the events are lagging (1 min), stuck (15 min) |
-| `consumerLag`            | how many pending messages make a consumer "behind" (1,000)                                     |
-| `locale`, `messages`     | see below                                                                                      |
+| Prop                                        | What it is                                                                                     |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `fetchStatus`                               | fetches `Events::status`'s answer from your handler                                            |
+| `fetchRecent`                               | fetches `Events::recent`'s answer; without it, no recent events are shown                      |
+| `every`                                     | how often the status is fetched again, in ms (10 s); 0 fetches it once                         |
+| `lagAfter`, `stuckAfter`                    | how long an event may wait in the outbox before the events are lagging (1 min), stuck (15 min) |
+| `consumerLag`                               | how many pending messages make a consumer "behind" (1,000)                                     |
+| `locale`, `messages`, `t`, `since`, `until` | see below                                                                                      |
 
 The banner's mood is the worst of what it finds: **down** when no process
 runs the relay, the broker fails it, or the stream cannot be read; **stuck**
@@ -223,7 +223,18 @@ const view = useEventsView(status.data, {
 })
 ```
 
-The sentence functions of the core take the same in their `Speech`. A host
+`<EventsDashboard>` takes the same three as props (`t`, `since`, `until`,
+read once as it is set up); the counts it shows beside a subject or a day it
+writes in its locale.
+
+An answer redacted for its viewer (`Status::redacted`) has no words for the
+broker's failures: the dashboard then says that the broker failed, or could
+not be read, in sentences of their own that name no cause
+(`reason.broker_failing.unworded`, `reason.broker_unreachable.unworded`,
+`parked.attempts.unworded`).
+
+The sentence functions of the core take the same in their `Speech`;
+`describeSince` and `describeUntil` say a time as it does. A host
 that words one reason its own way — in one sentence where the dashboard
 says two — hands `bannerOf` a `describe` that says that one and leaves the
 rest to `describeReason`:
@@ -231,7 +242,7 @@ rest to `describeReason`:
 ```ts
 bannerOf(health, speech, (r, s) =>
   r.kind === 'broker_failing' && r.retryAt != null
-    ? [s.t('reason.broker_failing_retry', { n: r.failures, until: s.until!(r.retryAt, s.now) })]
+    ? [s.t('reason.broker_failing_retry', { n: r.failures, until: describeUntil(r.retryAt, s) })]
     : describeReason(r, s),
 )
 ```
