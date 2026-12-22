@@ -83,8 +83,12 @@ describe('the sentences', () => {
     expect(describeParked(parked, speech)).toBe('Refused 3 times.')
     expect(describeParked(status.outbox.first_parked[0]!, speech)).toMatch(/^Refused 3 times: ./)
     const later = { ...speech, now: now + 2 * MINUTE }
-    const lines = bannerOf(healthOf(redacted, { now: later.now }), later).lines
-    expect(lines.length).toBeGreaterThan(0)
+    // What `redacted` makes of a broker that fails and a stream it cannot read.
+    const failing = { ...redacted, relay: { ...redacted.relay, failures: 2 }, broker_error: '' }
+    const lines = bannerOf(healthOf(failing, { now: later.now }), later).lines
+    expect(lines).toEqual(
+      expect.arrayContaining(['The broker failed the last 2 passes.', 'The stream could not be read.']),
+    )
     for (const line of lines) expect(line).not.toMatch(/:\s*$/)
   })
 

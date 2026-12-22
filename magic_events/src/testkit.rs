@@ -224,8 +224,13 @@ pub async fn declare(
         )));
     }
     // What `Events::start` refuses of a stream, but the takeover's bound: no
-    // relay takes over here.
-    stream.check(&format!("the stream `{key}`: "), Duration::ZERO)?;
+    // relay takes over here. Its refusals read as `Settings::check`'s.
+    let of = if key.is_empty() {
+        String::new()
+    } else {
+        format!("the stream `{key}`: ")
+    };
+    stream.check(&of, Duration::ZERO)?;
     crate::relay::record(conn, key, stream).await?;
     Ok(())
 }

@@ -110,6 +110,11 @@ async fn a_stream_declared_with_no_relay_takes_its_events(pool: PgPool) {
             other => panic!("{why}: {other:?}"),
         }
     }
+    // The main stream's refusal leads as `Settings::check`'s does: with nothing.
+    match declare(&mut *conn, "", &StreamSettings::new("BAD.NAME")).await {
+        Err(Error::Misuse(e)) => assert!(e.starts_with("`BAD.NAME` is no stream name"), "{e}"),
+        other => panic!("{other:?}"),
+    }
     assert_eq!(
         emitted(&mut *conn).await.unwrap().len(),
         1,
