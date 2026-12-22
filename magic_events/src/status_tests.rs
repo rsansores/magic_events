@@ -7,6 +7,7 @@ use crate::tests::{emit_each, idle, seen, shipped, Broker, Faulty};
 use crate::Events;
 use async_nats::jetstream::consumer::pull;
 use std::sync::Arc;
+use time::macros::{date, datetime};
 
 /// The known state, on the main stream: three messages published (two to
 /// `north`, one to `south`), one parked (`poison`), one pending (`north`);
@@ -548,4 +549,105 @@ impl Stable {
         }
         out
     }
+}
+
+/// A status in which every field says something: every optional part there,
+/// every list with one of its kind.
+pub(crate) fn everything() -> Status {
+    let at = datetime!(2027-01-15 10:30:00.123456 UTC);
+    Status {
+        contract: CONTRACT,
+        key: String::new(),
+        filter: "shop_events.>".to_owned(),
+        at,
+        outbox: Outbox {
+            pending: 2,
+            oldest_pending_at: Some(at),
+            parked: 1,
+            first_parked: vec![Parked {
+                id: 7,
+                event_id: Uuid::nil(),
+                subject: "shop_events.orders.poison.shipped".to_owned(),
+                ty: "order.shipped.v1".to_owned(),
+                attempts: 3,
+                last_error: Some("a message the stream refuses".to_owned()),
+                emitted_at: at,
+                parked_at: at,
+            }],
+        },
+        relay: Relay {
+            running: true,
+            last_published_at: Some(at),
+            failures: 2,
+            last_error: Some("the broker is away".to_owned()),
+            retry_after: Some(at),
+        },
+        outboxes: Some(vec![StreamOutbox {
+            key: "live".to_owned(),
+            declared: true,
+            name: Some("SHOP_LIVE".to_owned()),
+            subject_prefix: Some("shop_live".to_owned()),
+            pending: 1,
+            oldest_pending_at: Some(at),
+            parked: 0,
+            last_published_at: Some(at),
+            failures: 1,
+            last_error: Some("timed out".to_owned()),
+            retry_after: Some(at),
+        }]),
+        jetstream: Some(JetStream {
+            name: "SHOP_EVENTS".to_owned(),
+            messages: 3,
+            bytes: Some(512),
+            first_at: Some(at),
+            last_at: Some(at),
+            subjects_total: 1,
+            subjects: vec![SubjectCount {
+                subject: "shop_events.orders.north.shipped".to_owned(),
+                messages: 3,
+            }],
+        }),
+        broker_error: Some("no responders".to_owned()),
+        consumers: Some(vec![Consumer {
+            name: "billing".to_owned(),
+            filters: vec!["shop_events.orders.>".to_owned()],
+            pending: 0,
+            ack_pending: 0,
+            redelivered: 0,
+            last_active: Some(at),
+        }]),
+        published: Some(vec![Published {
+            day: date!(2027 - 01 - 15),
+            ty: "order.shipped.v1".to_owned(),
+            count: 3,
+        }]),
+    }
+}
+
+/// A redacted answer says that the broker failed, and where, and none of
+/// its words; everything else is as it was.
+#[test]
+fn a_redacted_answer_keeps_the_failures_and_none_of_their_words() {
+    let status = everything();
+    let redacted = status.clone().redacted();
+    assert_eq!(redacted.relay.last_error, None);
+    assert_eq!(redacted.outbox.first_parked[0].last_error, None);
+    assert_eq!(redacted.outboxes.as_ref().unwrap()[0].last_error, None);
+    assert_eq!(
+        redacted.broker_error.as_deref(),
+        Some(""),
+        "the broker was away"
+    );
+    let mut said = serde_json::to_value(&status).unwrap();
+    said["relay"]["last_error"] = serde_json::Value::Null;
+    said["outbox"]["first_parked"][0]["last_error"] = serde_json::Value::Null;
+    said["outboxes"][0]["last_error"] = serde_json::Value::Null;
+    said["broker_error"] = "".into();
+    assert_eq!(serde_json::to_value(&redacted).unwrap(), said);
+
+    let reached = Status {
+        broker_error: None,
+        ..everything()
+    };
+    assert_eq!(reached.redacted().broker_error, None, "the broker answered");
 }

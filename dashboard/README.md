@@ -198,6 +198,44 @@ category of the locale (`Intl.PluralRules`), `other` always:
 
 The keys are in `src/core/i18n.ts`.
 
+An app whose every string lives in its own message tree, and that writes
+every number and time its own way, gives the dashboard its own `t` instead —
+it is then asked every message by the dashboard's key, each count as a
+number in `params.n` — and its own `since` / `until` for relative times, in
+place of the dashboard's `Intl.RelativeTimeFormat`:
+
+```ts
+import { useI18n } from 'vue-i18n'
+import { useEventsView, type Translate } from 'magic_events_dashboard'
+
+const { t, n } = useI18n()
+const ours: Translate = (key, params = {}) =>
+  t(
+    `events.${key.replaceAll('.', '_')}`,
+    Object.fromEntries(Object.entries(params).map(([k, v]) => [k, typeof v === 'number' ? n(v) : v])),
+    typeof params.n === 'number' ? params.n : 1,
+  )
+
+const view = useEventsView(status.data, {
+  t: ours,
+  since: (at, now) => formatSince(at, now),
+  until: (at, now) => formatUntil(at, now),
+})
+```
+
+The sentence functions of the core take the same in their `Speech`. A host
+that words one reason its own way — in one sentence where the dashboard
+says two — hands `bannerOf` a `describe` that says that one and leaves the
+rest to `describeReason`:
+
+```ts
+bannerOf(health, speech, (r, s) =>
+  r.kind === 'broker_failing' && r.retryAt != null
+    ? [s.t('reason.broker_failing_retry', { n: r.failures, until: s.until!(r.retryAt, s.now) })]
+    : describeReason(r, s),
+)
+```
+
 ## Versions
 
 The dashboard reads the JSON of the crate of the same version: release and

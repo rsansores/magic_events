@@ -59,4 +59,28 @@ describe('useEventsView', () => {
     expect(v.recentError.value).toMatch(/version 2, and the server answered version 1/)
     scope.stop()
   })
+
+  it('says everything with the host’s translator and its times, when it gives them', () => {
+    const answer = shallowRef<Status | null>({ ...status, contract: 1 })
+    const asked: string[] = []
+    const scope = effectScope()
+    const v = scope.run(() =>
+      useEventsView(answer, {
+        t: (key, params) => {
+          asked.push(key)
+          return `«${key}»${params?.n ?? ''}`
+        },
+        since: () => 'a while ago',
+        until: () => 'soon',
+      }),
+    )!
+    expect(v.error.value).toBe('«contract.mismatch»')
+    answer.value = status
+    expect(v.banner.value?.title).toBe('«mood.down»')
+    expect(v.banner.value?.lines).toContain('«reason.parked»1')
+    expect(v.speech.value?.since?.(0, 1)).toBe('a while ago')
+    expect(v.speech.value?.until?.(1, 0)).toBe('soon')
+    expect(asked).not.toContain('mood.ok')
+    scope.stop()
+  })
 })

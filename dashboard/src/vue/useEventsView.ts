@@ -16,7 +16,7 @@ import {
   recentOf,
   streamsOf,
 } from '../core/derive.js'
-import type { Messages } from '../core/i18n.js'
+import type { Messages, Translate } from '../core/i18n.js'
 import { timeOf } from '../core/time.js'
 import { useServerClock } from './clock.js'
 import { useDashboardI18n } from './i18n.js'
@@ -28,6 +28,15 @@ export interface EventsViewOptions {
   locale?: MaybeRefOrGetter<string | undefined>
   /** Messages to add or override, per locale. */
   messages?: MaybeRefOrGetter<Messages | undefined>
+  /** Says every message instead of the built-in ones and `messages`: the
+   * host's own translator, by the dashboard's keys (`reason.backlog`, …),
+   * each count passed as a number in `params.n`. A function that reads the
+   * host's locale as it is called, so that it follows it. */
+  t?: Translate
+  /** How long ago a time was, the host's way: see `Speech.since`. */
+  since?: (at: number, now: number) => string
+  /** How long until a time, the host's way: see `Speech.until`. */
+  until?: (at: number, now: number) => string
   /** How long an event may wait in the outbox before the events count as
    * lagging, in ms. Default one minute. */
   lagAfter?: MaybeRefOrGetter<number | undefined>
@@ -45,6 +54,7 @@ export function useEventsView(
   const { t, locale } = useDashboardI18n(
     () => toValue(options.locale),
     () => toValue(options.messages),
+    options.t,
   )
   const answer = computed(() => toValue(status) ?? null)
   const now = useServerClock(() => answer.value)
@@ -58,7 +68,9 @@ export function useEventsView(
     return mismatchOf(a, t) ?? (now.value == null ? t('contract.unreadable') : null)
   })
   const speech = computed<Speech | null>(() =>
-    now.value == null ? null : { t, locale: locale.value, now: now.value },
+    now.value == null
+      ? null
+      : { t, locale: locale.value, now: now.value, since: options.since, until: options.until },
   )
   const usable = computed(() => (answer.value && now.value != null && !error.value ? answer.value : null))
 

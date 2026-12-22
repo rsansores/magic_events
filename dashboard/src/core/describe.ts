@@ -8,13 +8,23 @@ import type { Translate } from './i18n.js'
 
 /** How to say things: the messages, the locale, and the database's time now. */
 export interface Speech {
+  /** A message by key: the built-in `translator`, or the host's own. */
   t: Translate
   locale: string
   now: number
+  /** How long ago `at` was, from `now` (both in ms): "3 min. ago". The
+   * locale's `Intl.RelativeTimeFormat` when absent (`since`); a host that
+   * writes every time its own way gives its own. */
+  since?: (at: number, now: number) => string
+  /** How long until `at`, from `now` (both in ms): "in 2 min.". The locale's
+   * `Intl.RelativeTimeFormat` when absent (`until`). */
+  until?: (at: number, now: number) => string
 }
 
-const ago = (at: number, speech: Speech) => since(at, speech.now, speech.locale)
-const ahead = (at: number, speech: Speech) => until(at, speech.now, speech.locale)
+const ago = (at: number, speech: Speech) =>
+  speech.since ? speech.since(at, speech.now) : since(at, speech.now, speech.locale)
+const ahead = (at: number, speech: Speech) =>
+  speech.until ? speech.until(at, speech.now) : until(at, speech.now, speech.locale)
 
 /** Why this dashboard cannot read an answer, when it cannot. */
 export function mismatchOf(answer: { contract: number }, t: Translate): string | null {
@@ -27,12 +37,15 @@ export interface Banner {
   lines: string[]
 }
 
-/** The banner: its title, and a sentence per reason. */
-export function bannerOf(health: Health, speech: Speech): Banner {
+/** How a reason is said: `describeReason`, or a host's that words some
+ * reasons its own way and hands the rest to it. */
+export type DescribeReason = (r: Reason, speech: Speech) => string[]
+
+/** The banner: its title, and a sentence per reason, each said by
+ * `describe` (`describeReason` by default). */
+export function bannerOf(health: Health, speech: Speech, describe: DescribeReason = describeReason): Banner {
   const lines =
-    health.mood === 'ok'
-      ? [speech.t('mood.ok.detail')]
-      : health.reasons.flatMap((r) => describeReason(r, speech))
+    health.mood === 'ok' ? [speech.t('mood.ok.detail')] : health.reasons.flatMap((r) => describe(r, speech))
   return { mood: health.mood, title: speech.t(`mood.${health.mood}`), lines }
 }
 

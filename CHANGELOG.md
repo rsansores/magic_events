@@ -1,5 +1,51 @@
 # Changelog
 
+## 0.2.1 — unreleased
+
+Schema 2, unchanged. Messages unchanged. Dashboard contract 2, unchanged:
+its generated types change only in their comments. Everything is added;
+nothing a host wrote for 0.2.0 changes.
+
+- **OpenAPI schemas of the answers** (feature `utoipa`): `utoipa::ToSchema`
+  for `status::Status` and `status::Recent` and every type they hold, named
+  `Events…` (`EventsStatus`, `EventsOutbox`, `EventsParked`, `EventsRelay`,
+  `EventsStreamOutbox`, `EventsJetStream`, `EventsSubjectCount`,
+  `EventsConsumer`, `EventsPublished`, `EventsRecent`, `EventsMessage`), so
+  that they take no name of the host's. Every type and property is
+  described for a stranger; every property is required, as each is always
+  sent, and nullable where it may be null; times are `date-time`, the day a
+  `date`, an event's id a `uuid`. A host serves the answers as they are,
+  with no mirror of its own.
+- **`Status::redacted`**: the answer for a viewer who is to see that the
+  broker fails and not its words for why — every `last_error` `None`, and
+  `broker_error` empty where it said why.
+- **A test kit** (feature `testkit`, module `testkit`): `emitted` (every
+  event in the outbox, in order, each body as JSON), `take` (the same,
+  deleted as read), `pending`, `drained` (waits until nothing waits),
+  `failures` (a stream's failed passes in a row) and `declare` (a stream as
+  the leading relay declares it, with no relay running) — so that a host's
+  tests read none of the crate's tables.
+- **`consume::consume_with` and `consume::prepare`**, with
+  `consume::ConsumerSettings`: the durable consumer made — when it is not
+  there — from what is published next (`deliver`), and deleted once nothing
+  has read it for a while (`inactive_threshold`); `prepare` makes it before
+  the task that reads it runs. `consume` is `consume_with` the default
+  settings, as before.
+- **The dashboard** says things the host's way when it is told to:
+  `useEventsView` and `useEventsDashboard` take a `t` of the host's (every
+  message asked of it by the dashboard's key, each count a number in
+  `params.n`) and `since` / `until` for relative times, which `Speech` now
+  carries too, in place of the dashboard's `Intl.RelativeTimeFormat`; and
+  `bannerOf` takes a `describe` (`DescribeReason`), for a host that words a
+  reason its own way and leaves the rest to `describeReason`.
+
+API, added: `consume::{consume_with, prepare, ConsumerSettings}`,
+`status::Status::redacted`, `testkit::{emitted, take, pending, drained,
+failures, declare, Emitted}`, and `utoipa::ToSchema` for every type of
+`status` but `Filter`; the dashboard's `Speech.since`, `Speech.until`,
+`EventsViewOptions.t`, `.since`, `.until`, `DescribeReason`, and
+`bannerOf`'s third argument.
+
 ## 0.2.0 — 2026-11-22
 
 Schema 2: a new step, `magic_events/sql/postgres/2.sql` (`migration(2)`).
