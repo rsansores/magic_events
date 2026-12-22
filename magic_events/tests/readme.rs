@@ -159,6 +159,37 @@ async fn billing(jetstream: Context) -> Result<(), Error> {
     Ok(())
 }
 
+#[cfg(feature = "consume")]
+async fn screens(jetstream: Context, instance: String) -> Result<(), Error> {
+    use async_nats::jetstream::consumer::DeliverPolicy;
+    use enums::Catalog;
+    use magic_events::consume::{consume_with, prepare, ConsumerSettings, Delivery};
+    use std::time::Duration;
+
+    // Screens that hear what happens while they run, each instance a
+    // consumer of its own: what came before, they read as they open.
+    let settings = ConsumerSettings::new()
+        .deliver(DeliverPolicy::New)
+        .inactive_threshold(Duration::from_secs(120));
+    let filter = "shop_events.catalog.>";
+    prepare(&jetstream, "SHOP_EVENTS", &instance, filter, &settings).await?;
+    tokio::spawn(async move {
+        consume_with(
+            &jetstream,
+            "SHOP_EVENTS",
+            &instance,
+            filter,
+            &settings,
+            |d: Delivery<Catalog>| async move {
+                println!("refresh the screens showing event {}", d.id);
+                Ok(())
+            },
+        )
+        .await
+    });
+    Ok(())
+}
+
 async fn status(events: magic_events::Events) -> Result<String, Error> {
     use magic_events::status::Filter;
 
@@ -171,6 +202,32 @@ async fn status(events: magic_events::Events) -> Result<String, Error> {
     let live = events.status(&Filter::stream("live")).await?;
     let last_ten = events.recent(&Filter::main(), 10).await?;
     Ok(serde_json::to_string(&(status, one_store, live, last_ten))?)
+}
+
+async fn redacted(events: magic_events::Events) -> Result<String, Error> {
+    use magic_events::status::Filter;
+
+    // A tenant's own view: its subjects, the failures without their words.
+    let theirs = events
+        .status(&Filter::subject("shop_events.acme.>"))
+        .await?
+        .redacted();
+    Ok(serde_json::to_string(&theirs)?)
+}
+
+#[cfg(feature = "testkit")]
+async fn tests(pool: PgPool) -> Result<(), Error> {
+    use magic_events::testkit;
+    use std::time::Duration;
+
+    // What the write emitted, in order, each body as JSON.
+    let emitted = testkit::emitted(&pool).await?;
+    assert_eq!(emitted[0].ty, "order.placed.v1");
+    assert_eq!(emitted[0].body["store"], 7);
+
+    // With a relay running: everything committed was published.
+    assert!(testkit::drained(&pool, Duration::from_secs(30)).await?);
+    Ok(())
 }
 
 async fn retire(events: magic_events::Events) -> Result<u64, Error> {
@@ -243,10 +300,12 @@ fn code(text: &str) -> Vec<String> {
 #[test]
 fn the_readmes_code_compiles() {
     let _ = (
-        hero, streams, retire, install, migrations, settings, status, unpark, no_write,
+        hero, streams, retire, install, migrations, settings, status, redacted, unpark, no_write,
     );
     #[cfg(feature = "consume")]
-    let _ = billing;
+    let _ = (billing, screens);
+    #[cfg(feature = "testkit")]
+    let _ = tests;
     let _: Option<enums::Catalog> = None;
     let _: Option<tenants::OrderPlaced> = None;
 }

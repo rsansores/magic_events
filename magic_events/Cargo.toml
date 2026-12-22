@@ -16,6 +16,13 @@ documentation = "https://docs.rs/magic_events"
 # `consume`: a Rust consumer of the stream, for a system that reads the
 # events and for a host's tests.
 consume = []
+# `testkit`: what a host's tests read of the outbox — the events emitted, what
+# still waits, whether the relay fails — and a stream declared without a
+# relay, so that no test reads the crate's tables itself.
+testkit = []
+# `utoipa`: `utoipa::ToSchema` for the status and the recent messages
+# (`status::*`), so a host serves them as they are in its OpenAPI document.
+utoipa = ["dep:utoipa"]
 
 [dependencies]
 async-nats = { version = "0.50", default-features = false, features = ["jetstream", "ring", "server_2_10"] }
@@ -31,6 +38,7 @@ time = { version = "0.3", default-features = false, features = ["std", "serde-we
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 tracing = "0.1"
 uuid = { version = "1", features = ["serde", "v7"] }
+utoipa = { version = "5", optional = true, features = ["uuid"] }
 
 [package.metadata.docs.rs]
 all-features = true
@@ -47,4 +55,4 @@ ts-rs = { version = "12", features = ["uuid-impl", "serde-compat", "no-serde-war
 # The README's code needs every feature it shows.
 [[test]]
 name = "readme"
-required-features = ["consume"]
+required-features = ["consume", "testkit"]

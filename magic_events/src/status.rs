@@ -10,7 +10,12 @@
 //! on an operator's view.
 //!
 //! Every answer serializes as the JSON of contract [`CONTRACT`], and carries
-//! that number: the dashboard package reads it.
+//! that number: the dashboard package reads it. With the `utoipa` feature
+//! each answer, and each type it holds, is a `utoipa::ToSchema` named
+//! `Events…` — [`Status`] is `EventsStatus`, [`Recent`] `EventsRecent` —
+//! every type and field described, so a host serves the answers as they are
+//! in its OpenAPI document. [`Status::redacted`] leaves the broker's words
+//! for a failure out, for a viewer who is not to read them.
 
 use crate::relay::LOCK_KEY;
 use crate::settings::{is_token, Declared, Settings};
@@ -192,9 +197,21 @@ fn pattern(filter: &str) -> String {
 /// stream, as one filter sees them — of one stream.
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[cfg_attr(
+    feature = "utoipa",
+    schema(
+        as = EventsStatus,
+        description = "Whether the events of one stream are leaving, as one subject filter sees \
+                       them: what waits in the outbox and since when, what was set aside, \
+                       whether a relay publishes, what the stream holds and how far behind each \
+                       consumer is."
+    )
+)]
 #[non_exhaustive]
 pub struct Status {
-    /// The contract this answer serializes as: `CONTRACT`.
+    /// The version of this answer's format: a reader that knows another
+    /// refuses it.
     pub contract: u32,
     /// The key of the stream it is of: empty for the main one.
     pub key: String,
@@ -203,6 +220,7 @@ pub struct Status {
     /// The database's clock as it answered: what the ages are counted from.
     #[serde(with = "time::serde::rfc3339")]
     #[cfg_attr(test, ts(type = "string"))]
+    #[cfg_attr(feature = "utoipa", schema(value_type = String, format = DateTime))]
     pub at: OffsetDateTime,
     /// What waits in the outbox, under the filter.
     pub outbox: Outbox,
@@ -211,23 +229,53 @@ pub struct Status {
     /// The outbox of every stream — each one the leading relay declares, and
     /// one it does not that still has rows — the main one first: only for
     /// every subject.
+    #[cfg_attr(feature = "utoipa", schema(required))]
     pub outboxes: Option<Vec<StreamOutbox>>,
-    /// What the JetStream stream holds under the filter; `None` when the
+    /// What the JetStream stream holds under the filter; null when the
     /// broker could not be reached (`broker_error` says why).
+    #[cfg_attr(feature = "utoipa", schema(required))]
     pub jetstream: Option<JetStream>,
-    /// Why the broker's part is missing, when it is.
+    /// Why the broker's part is missing, when it is; empty in an answer
+    /// redacted.
+    #[cfg_attr(feature = "utoipa", schema(required))]
     pub broker_error: Option<String>,
     /// Each durable consumer of the stream: only for every subject, since a
     /// consumer's lag is the whole stream's.
+    #[cfg_attr(feature = "utoipa", schema(required))]
     pub consumers: Option<Vec<Consumer>>,
     /// Messages of the stream published per day (UTC) and type, the last 30
     /// days: only for every subject, since they are counted by type alone.
+    #[cfg_attr(feature = "utoipa", schema(required))]
     pub published: Option<Vec<Published>>,
+}
+
+impl Status {
+    /// The answer for a viewer who is to see that something failed, and not
+    /// the broker's or the database's words for it: every `last_error` —
+    /// the relay's, each stream's, each parked row's — is `None`, and
+    /// `broker_error` is empty where it said why, so that it still says the
+    /// broker could not be reached. Everything else is as it was.
+    #[must_use]
+    pub fn redacted(mut self) -> Self {
+        self.relay.last_error = None;
+        for parked in &mut self.outbox.first_parked {
+            parked.last_error = None;
+        }
+        for outbox in self.outboxes.iter_mut().flatten() {
+            outbox.last_error = None;
+        }
+        if let Some(why) = &mut self.broker_error {
+            why.clear();
+        }
+        self
+    }
 }
 
 /// One stream's outbox: what waits for it, and how its relay does.
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "utoipa", schema(as = EventsStreamOutbox))]
 #[non_exhaustive]
 pub struct StreamOutbox {
     /// The stream's key: empty for the main stream.
@@ -236,34 +284,42 @@ pub struct StreamOutbox {
     /// what waits for it.
     pub declared: bool,
     /// The JetStream stream a relay last declared it as, if one did.
+    #[cfg_attr(feature = "utoipa", schema(required))]
     pub name: Option<String>,
     /// The subject prefix a relay last declared it under, if one did.
+    #[cfg_attr(feature = "utoipa", schema(required))]
     pub subject_prefix: Option<String>,
     /// Rows waiting to be published, parked ones not counted.
     pub pending: u64,
     /// When the oldest of them was emitted.
     #[serde(with = "time::serde::rfc3339::option")]
     #[cfg_attr(test, ts(type = "string | null"))]
+    #[cfg_attr(feature = "utoipa", schema(required, value_type = Option<String>, format = DateTime))]
     pub oldest_pending_at: Option<OffsetDateTime>,
-    /// Rows the broker refused for good, waiting for `unpark`.
+    /// Rows the broker refused for good, set aside until they are sent again.
     pub parked: u64,
     /// When the stream last acknowledged a message.
     #[serde(with = "time::serde::rfc3339::option")]
     #[cfg_attr(test, ts(type = "string | null"))]
+    #[cfg_attr(feature = "utoipa", schema(required, value_type = Option<String>, format = DateTime))]
     pub last_published_at: Option<OffsetDateTime>,
     /// Passes the broker failed in a row; 0 once one goes through.
     pub failures: u32,
-    /// Why the last of them failed.
+    /// Why the last of them failed; none in an answer redacted.
+    #[cfg_attr(feature = "utoipa", schema(required))]
     pub last_error: Option<String>,
     /// When the relay tries the stream again after them.
     #[serde(with = "time::serde::rfc3339::option")]
     #[cfg_attr(test, ts(type = "string | null"))]
+    #[cfg_attr(feature = "utoipa", schema(required, value_type = Option<String>, format = DateTime))]
     pub retry_after: Option<OffsetDateTime>,
 }
 
 /// What waits in the outbox.
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "utoipa", schema(as = EventsOutbox))]
 #[non_exhaustive]
 pub struct Outbox {
     /// Rows waiting to be published, parked ones not counted.
@@ -271,8 +327,9 @@ pub struct Outbox {
     /// When the oldest of them was emitted.
     #[serde(with = "time::serde::rfc3339::option")]
     #[cfg_attr(test, ts(type = "string | null"))]
+    #[cfg_attr(feature = "utoipa", schema(required, value_type = Option<String>, format = DateTime))]
     pub oldest_pending_at: Option<OffsetDateTime>,
-    /// Rows the broker refused for good, waiting for `unpark`.
+    /// Rows the broker refused for good, set aside until they are sent again.
     pub parked: u64,
     /// The first of them, in order, up to ten.
     pub first_parked: Vec<Parked>,
@@ -281,10 +338,12 @@ pub struct Outbox {
 /// A row the broker refused for good.
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "utoipa", schema(as = EventsParked))]
 #[non_exhaustive]
 pub struct Parked {
-    /// Its id in the outbox: what `Events::unpark` takes. A sequence from 1,
-    /// far below 2^53, so a JavaScript number holds it exactly.
+    /// Its id in the outbox, which sending it again takes. A sequence from
+    /// 1, far below 2^53, so a JavaScript number holds it exactly.
     pub id: i64,
     /// The event's id, its `ce-id`.
     pub event_id: Uuid,
@@ -295,21 +354,26 @@ pub struct Parked {
     pub ty: String,
     /// Times the broker refused it.
     pub attempts: u32,
-    /// Why, the last time.
+    /// Why, the last time; none in an answer redacted.
+    #[cfg_attr(feature = "utoipa", schema(required))]
     pub last_error: Option<String>,
     /// When it was emitted.
     #[serde(with = "time::serde::rfc3339")]
     #[cfg_attr(test, ts(type = "string"))]
+    #[cfg_attr(feature = "utoipa", schema(value_type = String, format = DateTime))]
     pub emitted_at: OffsetDateTime,
     /// When it was set aside.
     #[serde(with = "time::serde::rfc3339")]
     #[cfg_attr(test, ts(type = "string"))]
+    #[cfg_attr(feature = "utoipa", schema(value_type = String, format = DateTime))]
     pub parked_at: OffsetDateTime,
 }
 
 /// The relay of one stream, wherever it runs.
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "utoipa", schema(as = EventsRelay))]
 #[non_exhaustive]
 pub struct Relay {
     /// Whether a process holds the relay's lock now: one relay publishes
@@ -318,21 +382,26 @@ pub struct Relay {
     /// When the stream last acknowledged a message.
     #[serde(with = "time::serde::rfc3339::option")]
     #[cfg_attr(test, ts(type = "string | null"))]
+    #[cfg_attr(feature = "utoipa", schema(required, value_type = Option<String>, format = DateTime))]
     pub last_published_at: Option<OffsetDateTime>,
     /// Passes of the stream the broker failed in a row; 0 once one goes
     /// through.
     pub failures: u32,
-    /// Why the last of them failed.
+    /// Why the last of them failed; none in an answer redacted.
+    #[cfg_attr(feature = "utoipa", schema(required))]
     pub last_error: Option<String>,
     /// When the relay tries again after them.
     #[serde(with = "time::serde::rfc3339::option")]
     #[cfg_attr(test, ts(type = "string | null"))]
+    #[cfg_attr(feature = "utoipa", schema(required, value_type = Option<String>, format = DateTime))]
     pub retry_after: Option<OffsetDateTime>,
 }
 
 /// What the JetStream stream holds under the filter.
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "utoipa", schema(as = EventsJetStream))]
 #[non_exhaustive]
 pub struct JetStream {
     /// The stream's name.
@@ -340,14 +409,17 @@ pub struct JetStream {
     /// Messages held under the filter.
     pub messages: u64,
     /// Bytes the stream holds: only for every subject.
+    #[cfg_attr(feature = "utoipa", schema(required))]
     pub bytes: Option<u64>,
     /// When its first message was published: only for every subject.
     #[serde(with = "time::serde::rfc3339::option")]
     #[cfg_attr(test, ts(type = "string | null"))]
+    #[cfg_attr(feature = "utoipa", schema(required, value_type = Option<String>, format = DateTime))]
     pub first_at: Option<OffsetDateTime>,
     /// When its last message was published: only for every subject.
     #[serde(with = "time::serde::rfc3339::option")]
     #[cfg_attr(test, ts(type = "string | null"))]
+    #[cfg_attr(feature = "utoipa", schema(required, value_type = Option<String>, format = DateTime))]
     pub last_at: Option<OffsetDateTime>,
     /// Subjects under the filter with messages held.
     pub subjects_total: u64,
@@ -358,6 +430,8 @@ pub struct JetStream {
 /// Messages held on one subject.
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "utoipa", schema(as = EventsSubjectCount))]
 #[non_exhaustive]
 pub struct SubjectCount {
     /// The subject, in full.
@@ -369,6 +443,8 @@ pub struct SubjectCount {
 /// A durable consumer of the stream: one system that reads it.
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "utoipa", schema(as = EventsConsumer))]
 #[non_exhaustive]
 pub struct Consumer {
     /// Its durable name.
@@ -384,17 +460,21 @@ pub struct Consumer {
     /// When it was last delivered a message.
     #[serde(with = "time::serde::rfc3339::option")]
     #[cfg_attr(test, ts(type = "string | null"))]
+    #[cfg_attr(feature = "utoipa", schema(required, value_type = Option<String>, format = DateTime))]
     pub last_active: Option<OffsetDateTime>,
 }
 
 /// Messages published on one day, of one type.
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "utoipa", schema(as = EventsPublished))]
 #[non_exhaustive]
 pub struct Published {
     /// The day, UTC, as `2027-01-15`.
     #[serde(serialize_with = "day")]
     #[cfg_attr(test, ts(type = "string"))]
+    #[cfg_attr(feature = "utoipa", schema(value_type = String, format = Date))]
     pub day: Date,
     /// The `ce-type`, as `order.shipped.v1`.
     #[serde(rename = "type")]
@@ -407,9 +487,19 @@ pub struct Published {
 /// holds under a filter.
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[cfg_attr(
+    feature = "utoipa",
+    schema(
+        as = EventsRecent,
+        description = "The last messages a stream of events holds under one subject filter, \
+                       oldest first."
+    )
+)]
 #[non_exhaustive]
 pub struct Recent {
-    /// The contract this answer serializes as: `CONTRACT`.
+    /// The version of this answer's format: a reader that knows another
+    /// refuses it.
     pub contract: u32,
     /// The key of the stream it is of: empty for the main one.
     pub key: String,
@@ -422,6 +512,8 @@ pub struct Recent {
 /// One message as the stream holds it.
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "utoipa", schema(as = EventsMessage))]
 #[non_exhaustive]
 pub struct Message {
     /// Its sequence in the stream.
@@ -431,6 +523,7 @@ pub struct Message {
     /// When the stream took it.
     #[serde(with = "time::serde::rfc3339")]
     #[cfg_attr(test, ts(type = "string"))]
+    #[cfg_attr(feature = "utoipa", schema(value_type = String, format = DateTime))]
     pub time: OffsetDateTime,
     /// Its headers, by name: the CloudEvents attributes among them.
     pub headers: BTreeMap<String, String>,
@@ -903,3 +996,7 @@ async fn round(
 #[cfg(test)]
 #[path = "status_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(all(test, feature = "utoipa"))]
+#[path = "schema_of_status_tests.rs"]
+mod schema_tests;

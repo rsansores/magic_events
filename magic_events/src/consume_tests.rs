@@ -7,6 +7,7 @@ use crate::tests::{emit_each, idle, seen, shipped, until, Broker, Seen};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 struct Ids {
@@ -98,6 +99,17 @@ fn consuming(
     filter: String,
     fail_first: bool,
 ) -> (tokio::task::JoinHandle<Result<(), Error>>, Got) {
+    consuming_with(broker, durable, filter, fail_first, ConsumerSettings::new())
+}
+
+/// [`consuming`], the durable made as `settings` say.
+fn consuming_with(
+    broker: &Broker,
+    durable: &str,
+    filter: String,
+    fail_first: bool,
+    settings: ConsumerSettings,
+) -> (tokio::task::JoinHandle<Result<(), Error>>, Got) {
     let got: Got = Arc::default();
     let task = tokio::spawn({
         let (jetstream, stream, durable) = (
@@ -107,11 +119,12 @@ fn consuming(
         );
         let got = got.clone();
         async move {
-            consume(
+            consume_with(
                 &jetstream,
                 &stream,
                 &durable,
                 &filter,
+                &settings,
                 move |d: Delivery<Orders>| {
                     let got = got.clone();
                     async move {
@@ -400,5 +413,139 @@ async fn a_consumer_reads_any_stream_declared(pool: PgPool) {
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     task.abort();
     assert_eq!(*got.lock().unwrap(), [seen("north", 1), seen("south", 2)]);
+    broker.done().await;
+}
+
+/// A durable made to deliver what is published from now on, ahead of the
+/// task that reads it, hears what came after it was made and nothing
+/// before; it lasts as long as it was made to, and one there already is
+/// taken as it is.
+#[sqlx::test(migrations = false)]
+async fn a_consumer_prepared_for_what_comes_next_hears_only_that(pool: PgPool) {
+    let broker = Broker::new().await;
+    let events = idle(&pool, &broker, Arc::new(broker.jetstream.clone())).await;
+    let (stream, prefix) = (
+        broker.settings.main.name.clone(),
+        broker.settings.main.subject_prefix.clone(),
+    );
+    let filter = format!("{prefix}.orders.>");
+    publish(&pool, &events, &[placed(1)]).await;
+    let next = ConsumerSettings::new()
+        .deliver(DeliverPolicy::New)
+        .inactive_threshold(Duration::from_secs(120));
+    prepare(&broker.jetstream, &stream, "screens", &filter, &next)
+        .await
+        .unwrap();
+    let later = publish(&pool, &events, &[placed(2)]).await;
+
+    // Asked again, as every start of the reader asks, with other settings:
+    // the one there is kept, and where it stands.
+    prepare(
+        &broker.jetstream,
+        &stream,
+        "screens",
+        &filter,
+        &ConsumerSettings::new(),
+    )
+    .await
+    .unwrap();
+    let mut consumer: PullConsumer = broker
+        .jetstream
+        .get_stream(&stream)
+        .await
+        .unwrap()
+        .get_consumer("screens")
+        .await
+        .unwrap();
+    let made = &consumer.info().await.unwrap().config;
+    assert_eq!(made.deliver_policy, DeliverPolicy::New);
+    assert_eq!(made.inactive_threshold, Duration::from_secs(120));
+    assert_eq!(made.ack_policy, AckPolicy::Explicit);
+
+    let (task, got) = consuming_with(&broker, "screens", filter.clone(), false, next);
+    until("the one after", || async {
+        !got.lock().unwrap().is_empty()
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    task.abort();
+    let got = got.lock().unwrap().clone();
+    assert_eq!(got.iter().map(|g| g.0.clone()).collect::<Vec<_>>(), later);
+
+    // By default, a consumer starts with the first message and lasts.
+    prepare(
+        &broker.jetstream,
+        &stream,
+        "billing",
+        &filter,
+        &ConsumerSettings::new(),
+    )
+    .await
+    .unwrap();
+    let mut billing = broker
+        .jetstream
+        .get_stream(&stream)
+        .await
+        .unwrap()
+        .get_consumer::<pull::Config>("billing")
+        .await
+        .unwrap();
+    let made = &billing.info().await.unwrap().config;
+    assert_eq!(
+        (made.deliver_policy, made.inactive_threshold),
+        (DeliverPolicy::All, Duration::ZERO)
+    );
+    broker.done().await;
+}
+
+/// Preparing a durable refuses what consuming it would: one of that name
+/// that reads another filter, and a stream that is not there.
+#[sqlx::test(migrations = false)]
+async fn preparing_refuses_what_consuming_would(pool: PgPool) {
+    let broker = Broker::new().await;
+    idle(&pool, &broker, Arc::new(broker.jetstream.clone())).await;
+    let (stream, prefix) = (
+        broker.settings.main.name.clone(),
+        broker.settings.main.subject_prefix.clone(),
+    );
+    let settings = ConsumerSettings::new();
+    prepare(
+        &broker.jetstream,
+        &stream,
+        "billing",
+        &format!("{prefix}.orders.>"),
+        &settings,
+    )
+    .await
+    .unwrap();
+    match prepare(
+        &broker.jetstream,
+        &stream,
+        "billing",
+        &format!("{prefix}.catalog.>"),
+        &settings,
+    )
+    .await
+    {
+        Err(Error::Misuse(why)) => assert!(why.contains("its filter changed"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    match prepare(
+        &broker.jetstream,
+        "NO_SUCH_STREAM",
+        "billing",
+        "x.>",
+        &settings,
+    )
+    .await
+    {
+        Err(e @ Error::Broker { .. }) => {
+            assert!(
+                e.to_string().contains("the stream could not be read"),
+                "{e}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
     broker.done().await;
 }

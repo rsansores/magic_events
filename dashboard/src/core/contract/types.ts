@@ -9,7 +9,8 @@ export const CONTRACT = 2
  */
 export type Status = { 
 /**
- * The contract this answer serializes as: `CONTRACT`.
+ * The version of this answer's format: a reader that knows another
+ * refuses it.
  */
 contract: number, 
 /**
@@ -39,12 +40,13 @@ relay: Relay,
  */
 outboxes: Array<StreamOutbox> | null, 
 /**
- * What the JetStream stream holds under the filter; `None` when the
+ * What the JetStream stream holds under the filter; null when the
  * broker could not be reached (`broker_error` says why).
  */
 jetstream: JetStream | null, 
 /**
- * Why the broker's part is missing, when it is.
+ * Why the broker's part is missing, when it is; empty in an answer
+ * redacted.
  */
 broker_error: string | null, 
 /**
@@ -71,7 +73,7 @@ pending: number,
  */
 oldest_pending_at: string | null, 
 /**
- * Rows the broker refused for good, waiting for `unpark`.
+ * Rows the broker refused for good, set aside until they are sent again.
  */
 parked: number, 
 /**
@@ -84,8 +86,8 @@ first_parked: Array<Parked>, };
  */
 export type Parked = { 
 /**
- * Its id in the outbox: what `Events::unpark` takes. A sequence from 1,
- * far below 2^53, so a JavaScript number holds it exactly.
+ * Its id in the outbox, which sending it again takes. A sequence from
+ * 1, far below 2^53, so a JavaScript number holds it exactly.
  */
 id: number, 
 /**
@@ -105,7 +107,7 @@ type: string,
  */
 attempts: number, 
 /**
- * Why, the last time.
+ * Why, the last time; none in an answer redacted.
  */
 last_error: string | null, 
 /**
@@ -136,7 +138,7 @@ last_published_at: string | null,
  */
 failures: number, 
 /**
- * Why the last of them failed.
+ * Why the last of them failed; none in an answer redacted.
  */
 last_error: string | null, 
 /**
@@ -174,7 +176,7 @@ pending: number,
  */
 oldest_pending_at: string | null, 
 /**
- * Rows the broker refused for good, waiting for `unpark`.
+ * Rows the broker refused for good, set aside until they are sent again.
  */
 parked: number, 
 /**
@@ -186,7 +188,7 @@ last_published_at: string | null,
  */
 failures: number, 
 /**
- * Why the last of them failed.
+ * Why the last of them failed; none in an answer redacted.
  */
 last_error: string | null, 
 /**
@@ -292,7 +294,8 @@ count: number, };
  */
 export type Recent = { 
 /**
- * The contract this answer serializes as: `CONTRACT`.
+ * The version of this answer's format: a reader that knows another
+ * refuses it.
  */
 contract: number, 
 /**

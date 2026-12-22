@@ -3,7 +3,7 @@
 //! the stream as plain JetStream: the README shows how.
 
 use crate::{Error, Event};
-use async_nats::jetstream::consumer::{pull, AckPolicy};
+use async_nats::jetstream::consumer::{pull, AckPolicy, DeliverPolicy, PullConsumer};
 use async_nats::jetstream::{AckKind, Context};
 use futures_util::StreamExt;
 use serde::de::{self, DeserializeOwned, IntoDeserializer};
@@ -54,6 +54,59 @@ const ACK_WAIT: Duration = Duration::from_secs(30);
 
 /// How often a handler still at work tells the broker it is.
 const PROGRESS_EVERY: Duration = Duration::from_secs(10);
+
+/// How [`consume_with`] and [`prepare`] make the durable consumer when it is
+/// not there: where in the stream it starts, and how long it outlives its
+/// readers. A durable there already is taken as it is — where it stopped,
+/// and for as long as it was made to last.
+///
+/// ```
+/// use magic_events::consume::ConsumerSettings;
+/// use async_nats::jetstream::consumer::DeliverPolicy;
+/// use std::time::Duration;
+///
+/// // What is published from now on, by a consumer that goes away once
+/// // nothing has read it for two minutes.
+/// let settings = ConsumerSettings::new()
+///     .deliver(DeliverPolicy::New)
+///     .inactive_threshold(Duration::from_secs(120));
+/// ```
+#[derive(Clone, Debug, Default)]
+#[non_exhaustive]
+pub struct ConsumerSettings {
+    deliver: DeliverPolicy,
+    inactive_threshold: Duration,
+}
+
+impl ConsumerSettings {
+    /// A consumer that starts with the first message the stream holds
+    /// ([`DeliverPolicy::All`]) and lasts until it is deleted: what
+    /// [`consume`] makes.
+    #[must_use]
+    pub fn new() -> Self {
+        ConsumerSettings::default()
+    }
+
+    /// Where in the stream a consumer made now starts: [`DeliverPolicy::All`]
+    /// by default, every message the stream holds; [`DeliverPolicy::New`]
+    /// for what is published from the moment it is made, say, by a reader
+    /// that already holds what came before.
+    #[must_use]
+    pub fn deliver(mut self, deliver: DeliverPolicy) -> Self {
+        self.deliver = deliver;
+        self
+    }
+
+    /// How long the broker keeps a consumer nothing reads before it deletes
+    /// it: zero, the default, keeps it until it is deleted. For a reader of
+    /// its own name each time it starts — a test, a process that hears what
+    /// happens while it runs — that would leave one behind for good.
+    #[must_use]
+    pub fn inactive_threshold(mut self, threshold: Duration) -> Self {
+        self.inactive_threshold = threshold;
+        self
+    }
+}
 
 /// Reads the events of `stream` under `filter` through the durable consumer
 /// `durable` — created if it is not there, resumed where it stopped if it is
@@ -111,6 +164,57 @@ pub async fn consume<E, H, F>(
     stream: &str,
     durable: &str,
     filter: &str,
+    handler: H,
+) -> Result<(), Error>
+where
+    E: Event + DeserializeOwned,
+    H: FnMut(Delivery<E>) -> F,
+    F: Future<Output = Handled>,
+{
+    consume_with(
+        jetstream,
+        stream,
+        durable,
+        filter,
+        &ConsumerSettings::new(),
+        handler,
+    )
+    .await
+}
+
+/// [`consume`], with the durable consumer — when it is not there — made as
+/// `settings` say: where in the stream it starts, and how long it outlives
+/// its readers.
+///
+/// ```no_run
+/// use magic_events::consume::{consume_with, ConsumerSettings, Delivery};
+/// use async_nats::jetstream::consumer::DeliverPolicy;
+///
+/// #[derive(serde::Serialize, serde::Deserialize, magic_events::Event)]
+/// #[event(type = "order.placed", version = 1, subject = "orders.{store}.placed")]
+/// struct Placed { store: u32, ids: Vec<u64> }
+///
+/// # async fn screens(jetstream: async_nats::jetstream::Context) -> Result<(), magic_events::Error> {
+/// // The screens hear what is placed from now on: what came before, they
+/// // read as they open.
+/// let settings = ConsumerSettings::new().deliver(DeliverPolicy::New);
+/// consume_with(&jetstream, "SHOP_EVENTS", "screens", "shop_events.orders.>", &settings, |d: Delivery<Placed>| async move {
+///     println!("store {} placed {:?}", d.event.store, d.event.ids);
+///     Ok(())
+/// })
+/// .await
+/// # }
+/// ```
+///
+/// # Errors
+///
+/// As [`consume`].
+pub async fn consume_with<E, H, F>(
+    jetstream: &Context,
+    stream: &str,
+    durable: &str,
+    filter: &str,
+    settings: &ConsumerSettings,
     mut handler: H,
 ) -> Result<(), Error>
 where
@@ -118,46 +222,8 @@ where
     H: FnMut(Delivery<E>) -> F,
     F: Future<Output = Handled>,
 {
-    let broker = |what: &str, e: &dyn std::fmt::Display| Error::Broker {
-        reason: format!("the consumer `{durable}` of `{stream}`: {what}: {e}"),
-        transient: true,
-    };
-    let mut consumer = jetstream
-        .get_stream(stream)
-        .await
-        .map_err(|e| broker("the stream could not be read", &e))?
-        .get_or_create_consumer(
-            durable,
-            pull::Config {
-                durable_name: Some(durable.to_owned()),
-                filter_subject: filter.to_owned(),
-                ack_policy: AckPolicy::Explicit,
-                ack_wait: ACK_WAIT,
-                ..Default::default()
-            },
-        )
-        .await
-        .map_err(|e| broker("it could not be made", &e))?;
-    // A durable that was there already is taken as it is: one that reads
-    // something else would have every event it holds terminated as one `E`
-    // cannot read.
-    let found = &consumer
-        .info()
-        .await
-        .map_err(|e| broker("it could not be read", &e))?
-        .config;
-    let filters: Vec<&str> = std::iter::once(found.filter_subject.as_str())
-        .filter(|f| !f.is_empty())
-        .chain(found.filter_subjects.iter().map(String::as_str))
-        .collect();
-    if filters != [filter] || found.ack_policy != AckPolicy::Explicit {
-        return Err(Error::Misuse(format!(
-            "the consumer `{durable}` of `{stream}` reads {filters:?} acknowledging {:?}, not \
-             `{filter}` acknowledging each: it is another's, or its filter changed — delete it \
-             (`nats consumer rm {stream} {durable}`) or take another name",
-            found.ack_policy
-        )));
-    }
+    let broker = |what: &str, e: &dyn std::fmt::Display| broker(stream, durable, what, e);
+    let consumer = durable_consumer(jetstream, stream, durable, filter, settings).await?;
     // One at a time: a message waiting in a batch would count against its
     // acknowledgement's wait while the ones before it are handled.
     let mut messages = consumer
@@ -244,6 +310,104 @@ where
         }
     }
     Err(broker("the broker ended its messages", &"no more"))
+}
+
+/// Makes the durable consumer `durable` of `stream` under `filter` now, as
+/// `settings` say, if it is not there — and checks it reads `filter`, as
+/// [`consume`] does, if it is — so that what is published from here on is
+/// kept for it, before a task that runs [`consume_with`] has started. That
+/// task, given the same name, reads it where it stands.
+///
+/// ```no_run
+/// use magic_events::consume::{prepare, ConsumerSettings};
+/// use async_nats::jetstream::consumer::DeliverPolicy;
+/// use std::time::Duration;
+///
+/// # async fn test(jetstream: async_nats::jetstream::Context) -> Result<(), magic_events::Error> {
+/// // A test's own consumer, gone two minutes after the test is.
+/// let settings = ConsumerSettings::new()
+///     .deliver(DeliverPolicy::New)
+///     .inactive_threshold(Duration::from_secs(120));
+/// prepare(&jetstream, "SHOP_EVENTS", "test-41", "shop_events.orders.>", &settings).await?;
+/// // … the writes whose events the test waits for, then `consume_with` …
+/// # Ok(())
+/// # }
+/// ```
+///
+/// # Errors
+///
+/// As [`consume`] as it starts: [`Error::Misuse`] for a durable of that
+/// name that reads another filter, or acknowledges otherwise;
+/// [`Error::Broker`] when the stream cannot be read or the consumer cannot
+/// be made.
+pub async fn prepare(
+    jetstream: &Context,
+    stream: &str,
+    durable: &str,
+    filter: &str,
+    settings: &ConsumerSettings,
+) -> Result<(), Error> {
+    durable_consumer(jetstream, stream, durable, filter, settings).await?;
+    Ok(())
+}
+
+/// The broker's failure `e` at `what`, of the consumer `durable` of `stream`.
+fn broker(stream: &str, durable: &str, what: &str, e: &dyn std::fmt::Display) -> Error {
+    Error::Broker {
+        reason: format!("the consumer `{durable}` of `{stream}`: {what}: {e}"),
+        transient: true,
+    }
+}
+
+/// The durable consumer `durable` of `stream`, made as `settings` say if it
+/// is not there, and refused if it is and reads something else.
+async fn durable_consumer(
+    jetstream: &Context,
+    stream: &str,
+    durable: &str,
+    filter: &str,
+    settings: &ConsumerSettings,
+) -> Result<PullConsumer, Error> {
+    let broker = |what: &str, e: &dyn std::fmt::Display| broker(stream, durable, what, e);
+    let mut consumer = jetstream
+        .get_stream(stream)
+        .await
+        .map_err(|e| broker("the stream could not be read", &e))?
+        .get_or_create_consumer(
+            durable,
+            pull::Config {
+                durable_name: Some(durable.to_owned()),
+                filter_subject: filter.to_owned(),
+                ack_policy: AckPolicy::Explicit,
+                ack_wait: ACK_WAIT,
+                deliver_policy: settings.deliver,
+                inactive_threshold: settings.inactive_threshold,
+                ..Default::default()
+            },
+        )
+        .await
+        .map_err(|e| broker("it could not be made", &e))?;
+    // A durable that was there already is taken as it is: one that reads
+    // something else would have every event it holds terminated as one `E`
+    // cannot read.
+    let found = &consumer
+        .info()
+        .await
+        .map_err(|e| broker("it could not be read", &e))?
+        .config;
+    let filters: Vec<&str> = std::iter::once(found.filter_subject.as_str())
+        .filter(|f| !f.is_empty())
+        .chain(found.filter_subjects.iter().map(String::as_str))
+        .collect();
+    if filters != [filter] || found.ack_policy != AckPolicy::Explicit {
+        return Err(Error::Misuse(format!(
+            "the consumer `{durable}` of `{stream}` reads {filters:?} acknowledging {:?}, not \
+             `{filter}` acknowledging each: it is another's, or its filter changed — delete it \
+             (`nats consumer rm {stream} {durable}`) or take another name",
+            found.ack_policy
+        )));
+    }
+    Ok(consumer)
 }
 
 /// Tells the broker what became of `message`. An answer lost on its way —

@@ -28,7 +28,7 @@
 
 use crate::envelope::Pending;
 use crate::publish::{Ack, Failure, Publish};
-use crate::settings::{Declared, Settings};
+use crate::settings::{Declared, Settings, StreamSettings};
 use crate::Error;
 use sqlx::{Connection, PgConnection, PgPool, Postgres, Transaction};
 use std::collections::VecDeque;
@@ -336,20 +336,7 @@ impl Relay {
                         stream.subject_prefix
                     );
                 }
-                sqlx::query(
-                    "INSERT INTO magic_events.relay \
-                            (stream, name, subject_prefix, max_body, declared) \
-                     VALUES ($1, $2, $3, $4, true) \
-                     ON CONFLICT (stream) DO UPDATE SET name = excluded.name, \
-                            subject_prefix = excluded.subject_prefix, \
-                            max_body = excluded.max_body, declared = true",
-                )
-                .bind(declared.key)
-                .bind(&stream.name)
-                .bind(&stream.subject_prefix)
-                .bind(i32::try_from(stream.max_body).unwrap_or(i32::MAX))
-                .execute(&mut *tx)
-                .await?;
+                record(&mut *tx, declared.key, stream).await?;
                 keys.push(declared.key.to_owned());
             }
             sqlx::query(
@@ -654,6 +641,32 @@ impl Relay {
         // all the same, not an idle outbox.
         outcome.map(|()| done.max(usize::from(published.acked < rows.len())))
     }
+}
+
+/// Records the stream `key` as declared, as `stream` says: its JetStream
+/// name, its prefix and the largest body `emit` takes for it. What the
+/// leading relay writes for each stream it declares, and the test kit's
+/// `declare`.
+pub(crate) async fn record(
+    conn: impl sqlx::PgExecutor<'_>,
+    key: &str,
+    stream: &StreamSettings,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO magic_events.relay \
+                (stream, name, subject_prefix, max_body, declared) \
+         VALUES ($1, $2, $3, $4, true) \
+         ON CONFLICT (stream) DO UPDATE SET name = excluded.name, \
+                subject_prefix = excluded.subject_prefix, \
+                max_body = excluded.max_body, declared = true",
+    )
+    .bind(key)
+    .bind(&stream.name)
+    .bind(&stream.subject_prefix)
+    .bind(i32::try_from(stream.max_body).unwrap_or(i32::MAX))
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
 #[cfg(test)]

@@ -11,10 +11,10 @@
 
 import { computed, ref, shallowRef, useId } from 'vue'
 import type { Recent, Status } from '../core/contract/types.js'
-import { describeLastPublished, describeSince, mismatchOf } from '../core/describe.js'
+import { describeLastPublished, describeParked, describeSince, mismatchOf } from '../core/describe.js'
 import { recentOf, type RecentRow } from '../core/derive.js'
 import { count } from '../core/format.js'
-import type { Messages } from '../core/i18n.js'
+import type { Messages, Translate } from '../core/i18n.js'
 import { useEventsDashboard } from './useEventsDashboard.js'
 
 const props = defineProps<{
@@ -25,6 +25,13 @@ const props = defineProps<{
   every?: number
   locale?: string
   messages?: Messages
+  /** Says every message instead of the built-in ones and `messages`: see
+   * `EventsViewOptions.t`. Read once, as the component is set up. */
+  t?: Translate
+  /** How long ago a time was, the host's way: see `Speech.since`. */
+  since?: (at: number, now: number) => string
+  /** How long until a time, the host's way: see `Speech.until`. */
+  until?: (at: number, now: number) => string
   lagAfter?: number
   stuckAfter?: number
   consumerLag?: number
@@ -46,6 +53,9 @@ const {
   every: () => props.every,
   locale: () => props.locale,
   messages: () => props.messages,
+  t: props.t,
+  since: props.since,
+  until: props.until,
   lagAfter: () => props.lagAfter,
   stuckAfter: () => props.stuckAfter,
   consumerLag: () => props.consumerLag,
@@ -140,7 +150,7 @@ const subjectsHidden = computed(() =>
         <ul class="med-list">
           <li v-for="p in status.outbox.first_parked" :key="p.id">
             <code>{{ p.type }}</code> · <code>{{ p.subject }}</code>
-            <p class="med-line">{{ t('parked.attempts', { n: p.attempts, error: p.last_error ?? '' }) }}</p>
+            <p v-if="speech" class="med-line">{{ describeParked(p, speech) }}</p>
           </li>
         </ul>
         <p v-if="parkedMore > 0" class="med-line">{{ t('parked.more', { n: parkedMore }) }}</p>

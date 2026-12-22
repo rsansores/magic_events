@@ -148,7 +148,7 @@ impl StreamSettings {
     /// `of` — nothing for the main stream, "the stream `live`: " for another
     /// — and its `duplicate_window` shorter than `takeover`, what a takeover
     /// of the relay may take.
-    fn check(&self, of: &str, takeover: Duration) -> Result<(), Error> {
+    pub(crate) fn check(&self, of: &str, takeover: Duration) -> Result<(), Error> {
         let misuse = |why: String| Err(Error::Misuse(format!("{of}{why}")));
         if self.name.is_empty()
             || !self

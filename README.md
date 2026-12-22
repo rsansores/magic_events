@@ -420,6 +420,37 @@ consume(
 .await?;
 ```
 
+A durable is made the first time it is read, from the stream's first
+message, and lasts until it is deleted. `consume_with` makes it otherwise
+— from what is published next (`DeliverPolicy::New`), gone once nothing
+has read it for a while (`inactive_threshold`) — and `prepare` makes it
+before the task that reads it runs, so nothing published in between is
+missed:
+
+```rust
+// Screens that hear what happens while they run, each instance a
+// consumer of its own: what came before, they read as they open.
+let settings = ConsumerSettings::new()
+    .deliver(DeliverPolicy::New)
+    .inactive_threshold(Duration::from_secs(120));
+let filter = "shop_events.catalog.>";
+prepare(&jetstream, "SHOP_EVENTS", &instance, filter, &settings).await?;
+tokio::spawn(async move {
+    consume_with(
+        &jetstream,
+        "SHOP_EVENTS",
+        &instance,
+        filter,
+        &settings,
+        |d: Delivery<Catalog>| async move {
+            println!("refresh the screens showing event {}", d.id);
+            Ok(())
+        },
+    )
+    .await
+});
+```
+
 In TypeScript, with [`@nats-io/jetstream`](https://www.npmjs.com/package/@nats-io/jetstream):
 
 ```ts
@@ -475,6 +506,20 @@ these are answered only for a stream's every subject — show them on an
 operator's view. A broker that does not answer leaves its part
 out and says why; the status is what you look at when things fail.
 
+The answers are `serde::Serialize`, and with the `utoipa` feature each is
+a `utoipa::ToSchema` too — `EventsStatus`, `EventsRecent` and the types
+they hold, all named `Events…` and described — so an HTTP API serves them
+as they are, in its OpenAPI document. Shown to someone who is to see that
+the broker fails and not its words for why, an answer is `redacted`:
+
+```rust
+// A tenant's own view: its subjects, the failures without their words.
+let theirs = events
+    .status(&Filter::subject("shop_events.acme.>"))
+    .await?
+    .redacted();
+```
+
 The answers serialize as JSON for
 [`magic_events_dashboard`](dashboard/README.md), a Vue 3 package: a
 ready-made `<EventsDashboard>`, or a headless core for your own design
@@ -529,6 +574,25 @@ if !ids.is_empty() {
 }
 tx.commit().await?;
 ```
+
+**In your tests.** With the `testkit` feature, a test reads what it
+emitted, waits for the relay to publish it, or sees the relay fail, through
+the crate rather than its tables — whose columns are the crate's to change:
+
+```rust
+// What the write emitted, in order, each body as JSON.
+let emitted = testkit::emitted(&pool).await?;
+assert_eq!(emitted[0].ty, "order.placed.v1");
+assert_eq!(emitted[0].body["store"], 7);
+
+// With a relay running: everything committed was published.
+assert!(testkit::drained(&pool, Duration::from_secs(30)).await?);
+```
+
+`testkit::take` reads and deletes, for a test that reads step by step what
+each step emitted; `testkit::failures` counts a stream's failed passes;
+`testkit::declare` declares a stream as a leading relay does, so that a test
+that starts no relay can emit its events.
 
 **Under a pooler.** `emit` is a statement of your transaction: any pooler
 mode serves it. The relay holds a session-level advisory lock on one
