@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.1 — unreleased
+## 0.2.1 — 2026-12-22
 
 Schema 2, unchanged. Messages unchanged. Dashboard contract 2, unchanged:
 its generated types change only in their comments. Everything is added;
